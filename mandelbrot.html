@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Shepard Fractal Synth</title>
+<style>
+  :root { color-scheme: dark; --fg:#e8ecf4; --dim:#8b93a7; --panel:rgba(12,14,22,.72); --line:rgba(255,255,255,.12); }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:#05060a; overflow:hidden; font:13px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif; color:var(--fg); }
+  canvas#gl { position:fixed; inset:0; width:100vw; height:100vh; display:block; touch-action:none; cursor:crosshair; image-rendering:auto; }
+  .panel { position:fixed; background:var(--panel); border:1px solid var(--line); border-radius:12px; backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); }
+  #hud { top:12px; left:12px; padding:10px 14px; min-width:210px; pointer-events:none; }
+  #hud h1 { margin:0 0 4px; font-size:13px; letter-spacing:.08em; text-transform:uppercase; font-weight:600; }
+  #hud .row { color:var(--dim); font-variant-numeric:tabular-nums; }
+  #hud .row b { color:var(--fg); font-weight:600; }
+  #note { font-size:26px; font-weight:700; height:32px; letter-spacing:.02em; }
+  #spec { top:12px; right:12px; padding:6px; pointer-events:none; }
+  #spec canvas { display:block; width:260px; height:70px; }
+  #spec .cap { color:var(--dim); font-size:10px; padding:2px 4px 0; display:flex; justify-content:space-between; }
+  #controls { bottom:12px; left:50%; transform:translateX(-50%); padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; justify-content:center; max-width:calc(100vw - 24px); }
+  #controls label { display:flex; flex-direction:column; gap:2px; color:var(--dim); font-size:11px; }
+  #controls select, #controls button { background:rgba(255,255,255,.07); color:var(--fg); border:1px solid var(--line); border-radius:7px; padding:5px 8px; font:inherit; font-size:12px; cursor:pointer; }
+  #controls button:hover, #controls select:hover { background:rgba(255,255,255,.14); }
+  #controls button.on { background:#6c5cff; border-color:#8e82ff; }
+  #controls input[type=range] { width:96px; accent-color:#8e82ff; }
+  .btns { display:flex; gap:6px; align-items:flex-end; }
+  #legend { bottom:118px; left:12px; padding:6px 8px; display:flex; gap:4px; pointer-events:none; }
+  #legend span { min-width:30px; text-align:center; padding:3px 6px; border-radius:6px; font-weight:600; font-size:12px; color:#0b0c12; opacity:.75; transition:opacity .1s, transform .1s; }
+  #legend span.act { opacity:1; transform:translateY(-3px); box-shadow:0 0 12px currentColor; }
+  #start { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:radial-gradient(circle at 50% 40%, rgba(40,30,90,.85), rgba(5,6,10,.96)); z-index:10; cursor:pointer; text-align:center; padding:20px; }
+  #start h2 { margin:0; font-size:34px; font-weight:700; letter-spacing:.02em; }
+  #start p { margin:0; color:var(--dim); max-width:520px; font-size:14px; }
+  #start .go { margin-top:8px; padding:10px 26px; border-radius:99px; background:#6c5cff; font-weight:600; font-size:15px; }
+  #help { bottom:12px; right:12px; padding:8px 12px; color:var(--dim); font-size:11px; max-width:260px; pointer-events:none; }
+  #help b { color:var(--fg); font-weight:600; }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:#05060a; z-index:20; padding:30px; text-align:center; }
+  @media (max-width:760px){ #help { display:none; } #legend { bottom:170px; } }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="hud" class="panel">
+  <h1>Shepard Fractal Synth</h1>
+  <div id="note">&nbsp;</div>
+  <div class="row">Zoom <b id="hz">2^0.0</b></div>
+  <div class="row">Pitch drift <b id="hp">+0.00 oct</b></div>
+  <div class="row">Iterations <b id="hi">0</b></div>
+</div>
+
+<div id="spec" class="panel">
+  <canvas id="spc" width="520" height="140"></canvas>
+  <div class="cap"><span>low</span><span>Shepard spectrum (partials on a fixed bell)</span><span>high</span></div>
+</div>
+
+<div id="legend" class="panel"></div>
+
+<div id="controls" class="panel">
+  <label>Root
+    <select id="root"></select>
+  </label>
+  <label>Scale
+    <select id="scale"></select>
+  </label>
+  <label>Timbre
+    <select id="timbre">
+      <option value="glass">Glass</option>
+      <option value="sine">Sine</option>
+      <option value="saw">Saw</option>
+      <option value="organ">Organ</option>
+    </select>
+  </label>
+  <label>Pitch rise per zoom doubling
+    <input type="range" id="rate" min="-1" max="1" step="0.05" value="0.5">
+  </label>
+  <label>Drone
+    <input type="range" id="drone" min="0" max="1" step="0.01" value="0.45">
+  </label>
+  <label>Brightness
+    <input type="range" id="bright" min="0" max="1" step="0.01" value="0.7">
+  </label>
+  <label>Reverb
+    <input type="range" id="verb" min="0" max="1" step="0.01" value="0.35">
+  </label>
+  <label>Volume
+    <input type="range" id="vol" min="0" max="1" step="0.01" value="0.7">
+  </label>
+  <label>Detail
+    <input type="range" id="qual" min="0.25" max="1" step="0.05" value="0.5">
+  </label>
+  <div class="btns">
+    <button id="auto">Auto-dive (A)</button>
+    <button id="mag" class="on" title="While zooming in, gently steer toward the fractal boundary">Magnet</button>
+    <button id="p1">Seahorse</button>
+    <button id="p2">Spiral</button>
+    <button id="home">Home</button>
+  </div>
+</div>
+
+<div id="help" class="panel">
+  <b>Hold / drag</b> to play the band under your pointer.<br>
+  <b>Wheel</b>, <b>pinch</b> or <b>+ / −</b> to zoom. <b>Right-drag</b>, <b>shift-drag</b>, <b>two fingers</b> or <b>arrows</b> to pan.
+</div>
+
+<div id="start">
+  <h2>Shepard Fractal Synth</h2>
+  <p>Zoom into the Mandelbrot set and the pitch climbs forever. Zoom out and it falls forever. Every colour band is a note. Press on the fractal to play it.</p>
+  <div class="go">Click to begin</div>
+</div>
+<div id="err"></div>
+
+<script>
+'use strict';
+
+/* ---------------------------------------------------------------- config */
+const NOCT = 9;                 // octaves spanned by the Shepard spectrum
+const FMIN = 16.3516;           // C0
+const LMAX = 900;               // max zoom (log2); limited by double range on the CPU sampler
+const LMIN = -8;
+const PB = 1100;                 // fixed-point fraction bits for the centre
+const PBn = BigInt(PB);
+const REF_W = 2048, REF_H = 4;  // reference orbit texture (max 8192 iterations)
+const NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const SCALES = {
+  'Minor pentatonic': [0,3,5,7,10],
+  'Major pentatonic': [0,2,4,7,9],
+  'Major':            [0,2,4,5,7,9,11],
+  'Dorian':           [0,2,3,5,7,9,10],
+  'Hirajoshi':        [0,2,3,7,8],
+  'Whole tone':       [0,2,4,6,8,10],
+  'Chromatic':        [0,1,2,3,4,5,6,7,8,9,10,11],
+};
+
+/* ---------------------------------------------------------------- state */
+const S = {
+  cx: 0n, cy: 0n,         // centre, fixed point (PB fraction bits)
+  L: 0, Lv: 0, Lt: 0,     // L = visual zoom (clamped), Lv = virtual zoom (unbounded, drives pitch), Lt = target
+  magnet: true,
+  ax: 0, ay: 0,           // zoom anchor (css px from screen centre)
+  root: 0, scale: SCALES['Minor pentatonic'], scaleName: 'Minor pentatonic',
+  rate: 0.5,
+  auto: false, autoDir: 1,
+  pendX: 0, pendY: 0,     // pending steering offset (world units)
+  mask: 0,
+  dirty: true, refDirty: true,
+  maxIter: 300, refLen: 0,
+};
+const refX = new Float64Array(REF_W * REF_H);
+const refY = new Float64Array(REF_W * REF_H);
+const refTex = new Float32Array(REF_W * REF_H * 2);
+
+/* ---------------------------------------------------------- fixed-point */
+function dblToFixed(x) {
+  if (x === 0 || !isFinite(x)) return 0n;
+  const neg = x < 0; x = Math.abs(x);
+  let e = Math.floor(Math.log2(x));
+  let m = x / Math.pow(2, e);
+  if (m >= 2) { m /= 2; e++; } else if (m < 1) { m *= 2; e--; }
+  const mant = BigInt(Math.round(m * 4503599627370496)); // 2^52
+  const sh = PB + e - 52;
+  const v = sh >= 0 ? mant << BigInt(sh) : mant >> BigInt(-sh);
+  return neg ? -v : v;
+}
+const SH = BigInt(PB - 110), TWO110 = Math.pow(2, 110);
+const fixedToDbl = v => Number(v >> SH) / TWO110;
+const fixedToNum = v => Number(v) / Math.pow(2, PB);
+
+/* ------------------------------------------------------------- view math */
+let W = innerWidth, H = innerHeight;
+const sCss = (L = S.L) => 3 / H / Math.pow(2, L);   // complex units per css pixel
+const maxIterFor = L => Math.min(4500, Math.floor(300 + 45 * Math.max(0, L)));
+
+function zoomAt(dL, px, py) {
+  const sOld = sCss();
+  S.Lv += dL;
+  S.L = Math.min(LMAX, Math.max(LMIN, S.Lv));
+  const sNew = sCss();
+  const k = sOld - sNew;
+  S.cx += dblToFixed(px * k);
+  S.cy += dblToFixed(py * k);
+  S.refDirty = true; S.dirty = true;
+}
+function panPx(dx, dy) {
+  const s = sCss();
+  S.cx -= dblToFixed(dx * s);
+  S.cy += dblToFixed(dy * s);
+  S.refDirty = true; S.dirty = true;
+}
+function panWorld(dx, dy) {
+  S.cx += dblToFixed(dx); S.cy += dblToFixed(dy);
+  S.refDirty = true; S.dirty = true;
+}
+function setView(x, y, L) {
+  S.cx = dblToFixed(x); S.cy = dblToFixed(y);
+  S.L = S.Lv = S.Lt = L; S.pendX = S.pendY = 0;
+  S.refDirty = true; S.dirty = true;
+}
+
+/* -------------------------------------------------- reference orbit (CPU) */
+function computeRef() {
+  const maxIter = S.maxIter = maxIterFor(S.L);
+  let zx = 0n, zy = 0n, i = 0;
+  const cx = S.cx, PBm1 = PBn - 1n;   // PB-1 shift gives 2*x*y in fixed point
+  for (; i < maxIter; i++) {
+    const dx = fixedToDbl(zx), dy = fixedToDbl(zy);
+    refX[i] = dx; refY[i] = dy;
+    refTex[2 * i] = dx; refTex[2 * i + 1] = dy;
+    if (dx * dx + dy * dy > 65536) { i++; break; }
+    const x2 = (zx * zx) >> PBn, y2 = (zy * zy) >> PBn;
+    const xy = (zx * zy) >> PBm1;
+    zx = x2 - y2 + cx;
+    zy = xy + S.cy;
+  }
+  S.refLen = i;
+  S.refDirty = false; S.dirty = true;
+}
+
+/* returns smooth escape value, -1 for interior */
+function sampleAt(px, py) {
+  const s = sCss();
+  const dcx = px * s, dcy = py * s;
+  let dx = 0, dy = 0, i = 0;
+  const lim = Math.min(S.maxIter, S.refLen);
+  for (; i < lim; i++) {
+    const Zx = refX[i], Zy = refY[i];
+    const zx = Zx + dx, zy = Zy + dy;
+    const m = zx * zx + zy * zy;
+    if (m > 65536) return i + 1 - Math.log2(0.5 * Math.log(m));
+    const ndx = 2 * (Zx * dx - Zy * dy) + dx * dx - dy * dy + dcx;
+    const ndy = 2 * (Zx * dy + Zy * dx) + 2 * dx * dy + dcy;
+    dx = ndx; dy = ndy;
+  }
+  return i >= S.maxIter ? -1 : i;  // ran off the end of the reference: treat as glitch
+}
+
+/* --------------------------------------------------------------- WebGL */
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+if (!gl) {
+  const e = document.getElementById('err');
+  e.style.display = 'flex'; e.textContent = 'WebGL2 is required for this instrument.';
+  throw new Error('no webgl2');
+}
+const VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position = vec4(p*2.-1., 0., 1.); }`;
+const FS = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D uRef; uniform vec2 uRes; uniform float uK, uEc;
+uniform int uRefLen, uMaxIter, uD, uMask;
+out vec4 o;
+vec2 cmul(vec2 a, vec2 b){ return vec2(a.x*b.x - a.y*b.y, a.x*b.y + a.y*b.x); }
+void main(){
+  // delta = w * 2^e (float-exp), so depth is not limited by float32 range
+  vec2 dcm = (gl_FragCoord.xy - 0.5*uRes) * uK;
+  vec2 w = vec2(0.); float e = uEc;
+  int lim = min(uMaxIter, uRefLen);
+  float m = 0.; int i = 0; bool esc = false;
+  for (i = 0; i < lim; i++) {
+    vec2 Z = texelFetch(uRef, ivec2(i & ${REF_W-1}, i >> 11), 0).xy;
+    float sc = exp2(e);
+    vec2 z = Z + w*sc; m = dot(z, z);
+    if (m > 65536.) { esc = true; break; }
+    vec2 wn = 2.*cmul(Z, w) + cmul(w, w)*sc + dcm*exp2(uEc - e);
+    float mm = max(abs(wn.x), abs(wn.y));
+    if (mm > 1024.) { float sh = floor(log2(mm)); wn *= exp2(-sh); e += sh; }
+    else if (mm > 0. && mm < 1e-3 && e > uEc - 20.) { float sh = max(floor(log2(mm)), uEc - 20. - e); wn *= exp2(-sh); e += sh; }
+    w = wn;
+  }
+  if (!esc && i >= uMaxIter) { // interior
+    float v = 0.025 + 0.02*sin(length(gl_FragCoord.xy - 0.5*uRes)*0.05);
+    o = vec4(v*0.8, v*0.7, v*1.4, 1.); return;
+  }
+  float nu = esc ? float(i) + 1. - log2(0.5*log(m)) : float(i);
+  float fl = floor(nu);
+  int d = int(mod(fl, float(uD)));
+  float h = float(d) / float(uD);
+  vec3 col = 0.5 + 0.5*cos(6.28318*(h + vec3(0., .33, .67)));
+  float shade = mix(0.38, 1.0, 1.0 - fract(nu));
+  col *= shade;
+  col *= 0.65 + 0.35*smoothstep(0., 40., nu);
+  if (((uMask >> d) & 1) == 1) col = mix(col, vec3(1.), 0.55) * 1.15;
+  o = vec4(col, 1.);
+}`;
+function compile(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+gl.bindVertexArray(gl.createVertexArray());
+const U = {};
+['uRef','uRes','uK','uEc','uRefLen','uMaxIter','uD','uMask'].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+const tex = gl.createTexture();
+gl.activeTexture(gl.TEXTURE0);
+gl.bindTexture(gl.TEXTURE_2D, tex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, REF_W, REF_H, 0, gl.RG, gl.FLOAT, null);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.uniform1i(U.uRef, 0);
+
+let quality = 0.5;
+function resize() {
+  W = innerWidth; H = innerHeight;
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.max(64, Math.floor(W * dpr * quality));
+  canvas.height = Math.max(64, Math.floor(H * dpr * quality));
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  S.dirty = true;
+}
+addEventListener('resize', resize);
+
+function render() {
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, REF_W, REF_H, gl.RG, gl.FLOAT, refTex);
+  gl.uniform2f(U.uRes, canvas.width, canvas.height);
+  gl.uniform1f(U.uK, 3 / canvas.height);
+  gl.uniform1f(U.uEc, -S.L);
+  gl.uniform1i(U.uRefLen, S.refLen);
+  gl.uniform1i(U.uMaxIter, S.maxIter);
+  gl.uniform1i(U.uD, S.scale.length);
+  gl.uniform1i(U.uMask, S.mask);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  S.dirty = false;
+}
+
+/* --------------------------------------------------------------- audio */
+let ctx = null, master, voiceBus, filt, wet, dry, waves = {}, curWave;
+const voices = [];     // all voices incl. drone
+let droneVoices = [];
+let shiftS = 0;        // smoothed Shepard shift in octaves
+
+function makeWaves() {
+  const mk = (amps) => {
+    const re = new Float32Array(amps.length + 1), im = new Float32Array(amps.length + 1);
+    amps.forEach((a, i) => im[i + 1] = a);
+    return ctx.createPeriodicWave(re, im);
+  };
+  waves.sine  = mk([1]);
+  waves.glass = mk([1, .0, .32, 0, .12, 0, .05]);
+  waves.saw   = mk([1, .5, .33, .25, .2, .16, .14, .12]);
+  waves.organ = mk([1, .6, 0, .35, 0, .2, 0, .1]);
+  curWave = waves.glass;
+}
+function makeImpulse(sec, decay) {
+  const n = Math.floor(ctx.sampleRate * sec);
+  const b = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, decay);
+  }
+  return b;
+}
+function initAudio() {
+  if (ctx) { ctx.resume(); return; }
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  makeWaves();
+  master = ctx.createGain(); master.gain.value = +vol.value * 0.9;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.01; comp.release.value = 0.25;
+  voiceBus = ctx.createGain();
+  filt = ctx.createBiquadFilter(); filt.type = 'lowpass'; filt.Q.value = 0.5;
+  setBright();
+  const conv = ctx.createConvolver(); conv.buffer = makeImpulse(3.2, 2.6);
+  wet = ctx.createGain(); dry = ctx.createGain();
+  setVerb();
+  voiceBus.connect(filt);
+  filt.connect(dry).connect(comp);
+  filt.connect(conv).connect(wet).connect(comp);
+  comp.connect(master).connect(ctx.destination);
+  // drone: root + fifth
+  droneVoices = [0, 7].map(off => {
+    const v = makeVoice((S.root + off) / 12, 0);
+    v.droneOff = off; v.drone = true;
+    return v;
+  });
+  setDrone();
+}
+function setBright() { if (filt) filt.frequency.setTargetAtTime(400 * Math.pow(2, 5.5 * +bright.value), ctx.currentTime, 0.05); }
+function setVerb() { if (wet) { wet.gain.setTargetAtTime(+verb.value * 0.9, ctx.currentTime, 0.05); dry.gain.setTargetAtTime(1 - +verb.value * 0.35, ctx.currentTime, 0.05); } }
+function setDrone() { if (ctx) droneVoices.forEach(v => { v.level = +drone.value * 0.1; v.g.gain.setTargetAtTime(v.level, ctx.currentTime, 0.15); }); }
+
+function makeVoice(p, level) {
+  const g = ctx.createGain(); g.gain.value = 0; g.connect(voiceBus);
+  const parts = [];
+  for (let k = 0; k < NOCT; k++) {
+    const osc = ctx.createOscillator(); osc.setPeriodicWave(curWave);
+    const gn = ctx.createGain(); gn.gain.value = 0;
+    osc.connect(gn).connect(g); osc.start();
+    parts.push({ osc, gn, x: null, u: 0, a: 0 });
+  }
+  const v = { g, parts, p, target: p, level, degree: -1, released: false };
+  voices.push(v);
+  return v;
+}
+function noteOn(pc, degree) {
+  const p = (S.root + pc) / 12;
+  const v = makeVoice(p, 0.13);
+  v.degree = degree;
+  v.g.gain.setTargetAtTime(v.level, ctx.currentTime, 0.03);
+  return v;
+}
+function noteOff(v) {
+  if (!v || v.released) return;
+  v.released = true; v.degree = -1;
+  v.g.gain.setTargetAtTime(0, ctx.currentTime, 0.22);
+  setTimeout(() => {
+    v.parts.forEach(pt => { try { pt.osc.stop(); } catch (e) {} pt.osc.disconnect(); pt.gn.disconnect(); });
+    v.g.disconnect();
+    const i = voices.indexOf(v); if (i >= 0) voices.splice(i, 1);
+  }, 1800);
+}
+
+const mod = (a, n) => ((a % n) + n) % n;
+function updateVoice(v, dt, now) {
+  const tgt = v.target + Math.round(v.p - v.target);     // shortest way around the pitch circle
+  v.p += (tgt - v.p) * (1 - Math.exp(-dt * 16));
+  for (let k = 0; k < NOCT; k++) {
+    const pt = v.parts[k];
+    const x = mod(v.p + shiftS + k, NOCT);
+    const u = x / NOCT;
+    const amp = Math.pow(Math.sin(Math.PI * u), 3);
+    const f = FMIN * Math.pow(2, x);
+    if (pt.x !== null && Math.abs(x - pt.x) > NOCT / 2) {  // wrapped across the silent edge
+      pt.osc.frequency.cancelScheduledValues(now); pt.osc.frequency.setValueAtTime(f, now);
+      pt.gn.gain.cancelScheduledValues(now); pt.gn.gain.setValueAtTime(amp, now);
+    } else {
+      pt.osc.frequency.setTargetAtTime(f, now, 0.025);
+      pt.gn.gain.setTargetAtTime(amp, now, 0.025);
+    }
+    pt.x = x; pt.u = u; pt.a = amp;
+  }
+}
+
+/* ------------------------------------------------------------- UI setup */
+const $ = id => document.getElementById(id);
+const rootSel = $('root'), scaleSel = $('scale'), timbre = $('timbre');
+const vol = $('vol'), bright = $('bright'), verb = $('verb'), drone = $('drone');
+NAMES.forEach((n, i) => rootSel.add(new Option(n, i)));
+rootSel.value = 0;
+Object.keys(SCALES).forEach(n => scaleSel.add(new Option(n, n)));
+
+function hueColor(h) {
+  const c = [0, .33, .67].map(o => Math.round(255 * (0.5 + 0.5 * Math.cos(6.28318 * (h + o)))));
+  return `rgb(${c})`;
+}
+function buildLegend() {
+  const lg = $('legend'); lg.innerHTML = '';
+  S.scale.forEach((pc, d) => {
+    const s = document.createElement('span');
+    s.textContent = NAMES[(S.root + pc) % 12];
+    s.style.background = hueColor(d / S.scale.length);
+    s.style.color = '#0b0c12';
+    lg.appendChild(s);
+  });
+}
+function applyRoot() {
+  S.root = +rootSel.value;
+  droneVoices.forEach(v => v.target = (S.root + v.droneOff) / 12);
+  voices.forEach(v => { if (!v.drone && !v.released) v.target = (S.root + S.scale[Math.max(0, v.degree)]) / 12; });
+  buildLegend();
+}
+rootSel.onchange = applyRoot;
+scaleSel.onchange = () => { S.scaleName = scaleSel.value; S.scale = SCALES[S.scaleName]; S.mask = 0; buildLegend(); S.dirty = true; };
+timbre.onchange = () => { curWave = waves[timbre.value]; if (ctx) voices.forEach(v => v.parts.forEach(pt => pt.osc.setPeriodicWave(curWave))); };
+vol.oninput = () => ctx && master.gain.setTargetAtTime(+vol.value * 0.9, ctx.currentTime, 0.05);
+bright.oninput = setBright; verb.oninput = setVerb; drone.oninput = setDrone;
+$('rate').oninput = e => S.rate = +e.target.value;
+$('qual').oninput = e => { quality = +e.target.value; resize(); };
+const autoBtn = $('auto');
+function toggleAuto() { S.auto = !S.auto; S.autoDir = 1; autoBtn.classList.toggle('on', S.auto); if (S.auto) { S.ax = S.ay = 0; } }
+autoBtn.onclick = toggleAuto;
+$('mag').onclick = e => { S.magnet = !S.magnet; e.target.classList.toggle('on', S.magnet); };
+$('p1').onclick = () => setView(-0.743643887037151, 0.131825904205330, 6);
+$('p2').onclick = () => setView(-0.10109636384562, 0.95628651080914, 6);
+$('home').onclick = () => setView(-0.5, 0, 0);
+document.querySelectorAll('#controls select, #controls input, #controls button').forEach(el =>
+  el.addEventListener('keydown', e => { if (e.key !== 'Tab') e.preventDefault(); }));
+
+$('start').addEventListener('pointerdown', () => { initAudio(); $('start').style.display = 'none'; });
+
+/* --------------------------------------------------------- pointer input */
+const pointers = new Map();   // id -> {x,y,mode,voice}
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+const rel = e => ({ x: e.clientX - W / 2, y: H / 2 - e.clientY });
+let pinch = null;
+
+canvas.addEventListener('pointerdown', e => {
+  initAudio(); canvas.setPointerCapture(e.pointerId);
+  const nav = e.button === 1 || e.button === 2 || e.shiftKey;
+  if (e.pointerType === 'touch' && pointers.size >= 1) {
+    pointers.forEach(p => { if (p.voice) { noteOff(p.voice); p.voice = null; } p.mode = 'nav'; });
+    S.mask = 0; S.dirty = true;
+  }
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, mode: nav || pointers.size ? 'nav' : 'play', voice: null });
+  pinch = null;
+});
+canvas.addEventListener('pointermove', e => {
+  const p = pointers.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  const navs = [...pointers.values()].filter(q => q.mode === 'nav');
+  if (p.mode === 'nav') {
+    if (navs.length >= 2) {
+      const [a, b] = navs;
+      const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      const mx = (a.x + b.x) / 2 - W / 2, my = H / 2 - (a.y + b.y) / 2;
+      if (pinch) {
+        zoomAt(Math.log2(d / pinch.d), mx, my);
+        panPx((mx - pinch.mx), -(my - pinch.my));
+        S.Lt = S.Lv;
+      }
+      pinch = { d, mx, my };
+    } else panPx(dx, dy);
+  }
+});
+function endPointer(e) {
+  const p = pointers.get(e.pointerId); if (!p) return;
+  if (p.voice) noteOff(p.voice);
+  pointers.delete(e.pointerId); pinch = null; S.mask = 0; S.dirty = true;
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = rel(e); S.ax = r.x; S.ay = r.y;
+  const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+  S.Lt -= dy * 0.005;
+}, { passive: false });
+
+const keys = new Set();
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if (k === 'a' && !e.repeat) toggleAuto();
+  keys.add(k);
+});
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+
+/* ------------------------------------------------------------ auto-dive */
+function scanSteer() {
+  const R = 0.4 * Math.min(W, H), n = 14;
+  let best = -1, bx = 0, by = 0;
+  for (let gy = -n; gy <= n; gy++) for (let gx = -n; gx <= n; gx++) {
+    const px = S.ax + gx / n * R, py = S.ay + gy / n * R;
+    const nu = sampleAt(px, py);
+    if (nu > best) { best = nu; bx = px; by = py; }
+  }
+  if (best > 0) { const s = sCss(); S.pendX = (bx - S.ax) * s; S.pendY = (by - S.ay) * s; }
+}
+
+/* ---------------------------------------------------------- spectrum viz */
+const spc = $('spc'), sg = spc.getContext('2d');
+function drawSpectrum() {
+  const w = spc.width, h = spc.height;
+  sg.clearRect(0, 0, w, h);
+  sg.strokeStyle = 'rgba(255,255,255,.12)'; sg.lineWidth = 1;
+  sg.beginPath();
+  for (let i = 0; i <= 80; i++) { const u = i / 80, y = h - 6 - Math.pow(Math.sin(Math.PI * u), 3) * (h - 14); i ? sg.lineTo(u * w, y) : sg.moveTo(0, y); }
+  sg.stroke();
+  voices.forEach(v => {
+    const lvl = (v.drone ? v.level / 0.1 : v.level / 0.13) * (v.released ? 0.35 : 1);
+    sg.fillStyle = v.drone ? 'rgba(140,160,255,.75)' : 'rgba(255,200,120,.95)';
+    v.parts.forEach(pt => {
+      const bh = Math.max(2, pt.a * (h - 14) * Math.min(1, lvl));
+      sg.fillRect(pt.u * w - 2, h - 6 - bh, 4, bh);
+    });
+  });
+}
+
+/* ----------------------------------------------------------- main loop */
+let last = performance.now();
+let steerTimer = 0, hudTimer = 0;
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+
+  // input -> zoom/pan
+  if (keys.has('=') || keys.has('+')) { S.ax = S.ay = 0; S.Lt += 1.4 * dt; }
+  if (keys.has('-') || keys.has('_')) { S.ax = S.ay = 0; S.Lt -= 1.4 * dt; }
+  const pk = 380 * dt;
+  if (keys.has('arrowleft'))  panPx(pk, 0);
+  if (keys.has('arrowright')) panPx(-pk, 0);
+  if (keys.has('arrowup'))    panPx(0, pk);
+  if (keys.has('arrowdown'))  panPx(0, -pk);
+
+  if (S.auto) { S.ax = S.ay = 0; S.Lt += 0.5 * dt; }
+  const diving = S.Lt > S.Lv + 0.002 && S.L < LMAX;
+  if ((S.auto || S.magnet) && diving) {            // pull the view toward the fractal's boundary while zooming in
+    steerTimer -= dt;
+    if (steerTimer <= 0) { steerTimer = 0.2; scanSteer(); }
+    const f = 1 - Math.exp(-dt * (S.auto ? 1.6 : 1.1));
+    const mx = S.pendX * f, my = S.pendY * f;
+    if (mx || my) { panWorld(mx, my); S.pendX -= mx; S.pendY -= my; }
+  } else { S.pendX = S.pendY = 0; }
+  if (Math.abs(S.Lt - S.Lv) > 1e-5) zoomAt((S.Lt - S.Lv) * (1 - Math.exp(-dt * 10)), S.ax, S.ay);
+
+  if (S.refDirty) computeRef();
+
+  // play pointers
+  let mask = 0;
+  const active = [];
+  if (ctx) pointers.forEach(p => {
+    if (p.mode !== 'play') return;
+    const nu = sampleAt(p.x - W / 2, H / 2 - p.y);
+    const d = nu < 0 ? 0 : Math.floor(nu) % S.scale.length;
+    const pc = S.scale[d];
+    if (!p.voice) p.voice = noteOn(pc, d);
+    p.voice.degree = d;
+    p.voice.target = (S.root + pc) / 12;
+    p.voice.g.gain.setTargetAtTime(nu < 0 ? 0.06 : 0.13, ctx.currentTime, 0.05);
+    p.voice.level = nu < 0 ? 0.06 : 0.13;
+    if (nu >= 0) mask |= 1 << d;
+    active.push(NAMES[(S.root + pc) % 12]);
+  });
+  if (mask !== S.mask) { S.mask = mask; S.dirty = true; }
+
+  if (S.dirty) render();
+
+  // audio
+  const rawShift = S.Lv * S.rate;
+  shiftS += (rawShift - shiftS) * (1 - Math.exp(-dt * 14));
+  if (ctx) { const now = ctx.currentTime; voices.forEach(v => updateVoice(v, dt, now)); drawSpectrum(); }
+
+  // HUD
+  hudTimer -= dt;
+  if (hudTimer <= 0) {
+    hudTimer = 0.08;
+    $('hz').textContent = '2^' + S.Lv.toFixed(1) + (S.Lv !== S.L ? ' (view limit)' : '');
+    $('hp').textContent = (shiftS >= 0 ? '+' : '') + shiftS.toFixed(2) + ' oct';
+    $('hi').textContent = S.refLen < S.maxIter ? S.maxIter + ' (ref ' + S.refLen + ')' : S.maxIter;
+    $('note').innerHTML = active.length ? active.join(' ') : '&nbsp;';
+    [...$('legend').children].forEach((el, d) => el.classList.toggle('act', !!(S.mask >> d & 1)));
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------------------------------------------------------------- boot */
+setView(-0.5, 0, 0);
+resize();
+buildLegend();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

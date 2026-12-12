@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Shepard Sierpinski Synth</title>
+<style>
+  :root { color-scheme: dark; --fg:#e8ecf4; --dim:#8b93a7; --panel:rgba(12,14,22,.72); --line:rgba(255,255,255,.12); }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:#05060a; overflow:hidden; font:13px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif; color:var(--fg); }
+  canvas#gl { position:fixed; inset:0; width:100vw; height:100vh; display:block; touch-action:none; cursor:crosshair; image-rendering:auto; }
+  .panel { position:fixed; background:var(--panel); border:1px solid var(--line); border-radius:12px; backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); }
+  #hud { top:12px; left:12px; padding:10px 14px; min-width:210px; pointer-events:none; }
+  #hud h1 { margin:0 0 4px; font-size:13px; letter-spacing:.08em; text-transform:uppercase; font-weight:600; }
+  #hud .row { color:var(--dim); font-variant-numeric:tabular-nums; }
+  #hud .row b { color:var(--fg); font-weight:600; }
+  #note { font-size:26px; font-weight:700; height:32px; letter-spacing:.02em; }
+  #spec { top:12px; right:12px; padding:6px; pointer-events:none; }
+  #spec canvas { display:block; width:260px; height:70px; }
+  #spec .cap { color:var(--dim); font-size:10px; padding:2px 4px 0; display:flex; justify-content:space-between; }
+  #controls { bottom:12px; left:50%; transform:translateX(-50%); padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; justify-content:center; max-width:calc(100vw - 24px); }
+  #controls label { display:flex; flex-direction:column; gap:2px; color:var(--dim); font-size:11px; }
+  #controls select, #controls button { background:rgba(255,255,255,.07); color:var(--fg); border:1px solid var(--line); border-radius:7px; padding:5px 8px; font:inherit; font-size:12px; cursor:pointer; }
+  #controls button:hover, #controls select:hover { background:rgba(255,255,255,.14); }
+  #controls button.on { background:#6c5cff; border-color:#8e82ff; }
+  #controls input[type=range] { width:96px; accent-color:#8e82ff; }
+  .btns { display:flex; gap:6px; align-items:flex-end; }
+  #legend { bottom:118px; left:12px; padding:6px 8px; display:flex; gap:4px; touch-action:none; user-select:none; -webkit-user-select:none; }
+  #legend span { cursor:pointer; min-width:34px; text-align:center; padding:3px 6px; border-radius:6px; font-weight:600; font-size:12px; color:#0b0c12; opacity:.75; transition:opacity .1s, transform .1s; }
+  #legend span i { display:block; font-style:normal; font-size:9px; font-weight:500; opacity:.65; letter-spacing:.05em; }
+  #legend span.act { opacity:1; transform:translateY(-3px); box-shadow:0 0 12px currentColor; }
+  #start { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:radial-gradient(circle at 50% 40%, rgba(40,30,90,.85), rgba(5,6,10,.96)); z-index:10; cursor:pointer; text-align:center; padding:20px; }
+  #start h2 { margin:0; font-size:34px; font-weight:700; letter-spacing:.02em; }
+  #start p { margin:0; color:var(--dim); max-width:520px; font-size:14px; }
+  #start .go { margin-top:8px; padding:10px 26px; border-radius:99px; background:#6c5cff; font-weight:600; font-size:15px; }
+  #help { bottom:12px; right:12px; padding:8px 12px; color:var(--dim); font-size:11px; max-width:300px; pointer-events:none; }
+  #help b { color:var(--fg); font-weight:600; }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:#05060a; z-index:20; padding:30px; text-align:center; }
+  @media (max-width:760px){ #help { display:none; } #legend { bottom:170px; } }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="hud" class="panel">
+  <h1>Shepard Sierpinski Synth</h1>
+  <div id="note">&nbsp;</div>
+  <div class="row">Zoom <b id="hz">2^0.0</b></div>
+  <div class="row">Pitch drift <b id="hp">+0.00 oct</b></div>
+  <div class="row">Levels descended <b id="hi">0</b></div>
+</div>
+
+<div id="spec" class="panel">
+  <canvas id="spc" width="520" height="140"></canvas>
+  <div class="cap"><span>low</span><span>Shepard spectrum (partials on a fixed bell)</span><span>high</span></div>
+</div>
+
+<div id="legend" class="panel"></div>
+
+<div id="controls" class="panel">
+  <label>Root
+    <select id="root"></select>
+  </label>
+  <label>Scale
+    <select id="scale"></select>
+  </label>
+  <label>Timbre
+    <select id="timbre">
+      <option value="glass">Glass</option>
+      <option value="sine">Sine</option>
+      <option value="saw">Saw</option>
+      <option value="organ">Organ</option>
+    </select>
+  </label>
+  <label>Pitch rise per zoom doubling
+    <input type="range" id="rate" min="-1" max="1" step="0.05" value="0.5">
+  </label>
+  <label>Drone
+    <input type="range" id="drone" min="0" max="1" step="0.01" value="0.45">
+  </label>
+  <label>Brightness
+    <input type="range" id="bright" min="0" max="1" step="0.01" value="0.7">
+  </label>
+  <label>Reverb
+    <input type="range" id="verb" min="0" max="1" step="0.01" value="0.35">
+  </label>
+  <label>Volume
+    <input type="range" id="vol" min="0" max="1" step="0.01" value="0.7">
+  </label>
+  <label>Detail
+    <input type="range" id="qual" min="0.25" max="1" step="0.05" value="1">
+  </label>
+  <div class="btns">
+    <button id="auto">Auto-dive (Space)</button>
+    <button id="mag" class="on" title="While zooming in, gently steer toward the fractal boundary">Magnet</button>
+    <button id="home">Home</button>
+  </div>
+</div>
+
+<div id="help" class="panel">
+  <b>Hold / drag</b> to play the hole under your pointer.<br>
+  <b>Keys A S D F G H J K L ; ' \</b> (or tap the coloured note chips) play the scale notes. <b>Space</b> toggles auto-dive.<br><b>Wheel</b>, <b>pinch</b> or <b>+ / −</b> to zoom. <b>Right-drag</b>, <b>shift-drag</b>, <b>two fingers</b> or <b>arrows</b> to pan.
+</div>
+
+<div id="start">
+  <h2>Shepard Sierpinski Synth</h2>
+  <p>The triangle is exactly self-similar, so you can zoom into it forever and the pitch climbs forever. Zoom out and it falls forever. Each colour of hole is a scale degree. Press on the fractal to play it.</p>
+  <div class="go">Click to begin</div>
+</div>
+<div id="err"></div>
+
+<script>
+'use strict';
+
+/* ---------------------------------------------------------------- config */
+const NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const SCALES = {
+  'Minor pentatonic': [0,3,5,7,10],
+  'Major pentatonic': [0,2,4,7,9],
+  'Major':            [0,2,4,5,7,9,11],
+  'Dorian':           [0,2,3,5,7,9,10],
+  'Hirajoshi':        [0,2,3,7,8],
+  'Whole tone':       [0,2,4,6,8,10],
+  'Chromatic':        [0,1,2,3,4,5,6,7,8,9,10,11],
+};
+const NOCT = 9;                 // octaves spanned by the Shepard spectrum
+const FMIN = 16.3516;           // C0
+
+/* ------------------------------------------------------------------------
+   The gasket lives in affine coordinates: corners (0,0), (1,0), (0,1).
+   Each step of the "chaos fold" maps the point into the triangle's three
+   half-size copies; the removed middle triangle (a hole) ends the orbit.
+   The level n at which a point falls into a hole is its note.
+
+   Exact self-similarity gives infinite zoom without big numbers. The camera
+   keeps a *local frame* (cell-relative centre c and local zoom Lf). When the
+   view fits inside one sub-triangle we rebase into it (c = 2c - corner,
+   Lf -= 1) and remember the step on a stack, so zooming out retraces the
+   path. Past the original triangle we invent a bigger parent.
+   Lv = virtual zoom (unbounded) drives the pitch.
+   ------------------------------------------------------------------------ */
+const H3 = Math.sqrt(3) / 2;
+const S = {
+  cx: 1 / 3, cy: 1 / 3,   // centre in the local frame (affine coords)
+  Lf: 1.3,                // local zoom, kept in a band by normalize()
+  Lv: 0, Lt: 0,           // virtual zoom and its smoothed target
+  ax: 0, ay: 0,           // zoom anchor (css px from screen centre)
+  root: 0, scale: SCALES['Minor pentatonic'], scaleName: 'Minor pentatonic',
+  rate: 0.5, magnet: true, auto: false,
+  mask: 0, dirty: true,
+};
+const stack = [];         // anchor indices, see ANCA
+const masks = [];         // per stack entry: which corners of the cell have a neighbouring triangle touching them
+const curMask = () => masks.length ? masks[masks.length - 1] : [0, 0, 0];
+let inventK = 0;
+
+// anchors: 0-2 sub-triangle corners (cell push), 3-5 hole vertices (junction rescale), 6-8 corners (root rescale)
+const ANCA = [[0,0],[1,0],[0,1],[.5,0],[0,.5],[.5,.5],[0,0],[1,0],[0,1]];
+const eu = (x, y) => [x + y / 2, y * H3];                 // affine -> euclidean
+const toAff = (ex, ey) => { const y = ey / H3; return [ex - y / 2, y]; };
+const ANCE = ANCA.map(a => eu(a[0], a[1]));
+const VE = ANCE.slice(0, 3);
+const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+const CHILD = [0, 1, 2].map(i => [VE[i], mid(VE[i], VE[(i + 1) % 3]), mid(VE[i], VE[(i + 2) % 3])]);
+
+function segDist(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+function triDist(p, t) {
+  const s = (a, b) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+  const d1 = s(t[0], t[1]), d2 = s(t[1], t[2]), d3 = s(t[2], t[0]);
+  if ((d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0)) return 0;
+  return Math.min(segDist(p, t[0], t[1]), segDist(p, t[1], t[2]), segDist(p, t[2], t[0]));
+}
+const dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+/* ------------------------------------------------------------- view math */
+let W = innerWidth, H = innerHeight;
+const unitCss = () => 3 / H / Math.pow(2, S.Lf);             // cell units per css pixel
+const winR = () => 0.5 * Math.hypot(W, H) * unitCss();         // radius of circle around the window
+const nmaxCss = () => Math.max(3, Math.min(20, Math.floor(Math.log2(0.5 / unitCss()))));
+const lbase = () => Math.round(S.Lv - S.Lf);                   // absolute level of the local frame's top hole
+function runLen() {                                            // trailing rescale entries on the stack
+  let r = 0;
+  while (r < stack.length && stack[stack.length - 1 - r] >= 3) r++;
+  return r;
+}
+
+function pushFrame(a) {
+  S.cx = 2 * S.cx - ANCA[a][0]; S.cy = 2 * S.cy - ANCA[a][1];
+  S.Lf -= 1; stack.push(a);
+  const cm = curMask();
+  masks.push(a < 3 ? [0, 1, 2].map(j => j === a ? cm[j] : 1) : cm);   // a child's other two corners touch its siblings
+}
+function popFrame() {
+  const a = stack.pop();
+  S.cx = (S.cx + ANCA[a][0]) / 2; S.cy = (S.cy + ANCA[a][1]) / 2;
+  S.Lf += 1; masks.pop();
+}
+function inventParent() {                                      // zoomed out past the root: make a bigger triangle
+  const k = inventK++ % 3;
+  S.cx = (S.cx + ANCA[k][0]) / 2; S.cy = (S.cy + ANCA[k][1]) / 2;
+  S.Lf += 1;
+}
+function normalize() {
+  for (let g = 0; g < 80; g++) {
+    const R = winR(), P = eu(S.cx, S.cy);
+    const top = stack.length ? stack[stack.length - 1] : -1;
+    if (top >= 3) {                                            // inside a rescale run about one point
+      if (S.Lf < 0.9 || dist2(P, ANCE[top]) + R > 0.48) { popFrame(); continue; }
+      if (S.Lf > 3.0) {
+        if (dist2(P, ANCE[top]) + R <= 0.23) { pushFrame(top); continue; }   // only if it will still fit after doubling
+        if (dist2(P, ANCE[top]) > 3 * R) {                                   // drifted away from the junction: descend into a child instead
+          while (stack.length && stack[stack.length - 1] >= 3) popFrame();
+          continue;
+        }
+      }
+      return;
+    }
+    if (S.Lf < 0.9) { if (stack.length) popFrame(); else inventParent(); continue; }
+    const cm = curMask();
+    if ([0, 1, 2].some(j => cm[j] && dist2(P, VE[j]) < R)) { popFrame(); continue; }   // a neighbour's tip would be in view
+    if (S.Lf > 3.0) {
+      let bi = 0, bd = 1e9;
+      for (let i = 0; i < 3; i++) { const d = triDist(P, CHILD[i]); if (d < bd) { bd = d; bi = i; } }
+      if (bd <= 3 * R) {
+        let ok = true;
+        for (let j = 0; j < 3; j++) if (j !== bi && triDist(P, CHILD[j]) <= 1.15 * R) ok = false;
+        if (cm[bi] && dist2(P, VE[bi]) <= 1.15 * R) ok = false;
+        if (ok) { pushFrame(bi); continue; }
+      }
+      let did = false;
+      for (let k = 0; k < 3 && !did; k++) if (dist2(P, ANCE[3 + k]) + R <= 0.23) { pushFrame(3 + k); did = true; }
+      for (let i = 0; i < 3 && !did; i++)                      // a corner with nothing touching it is self-similar too
+        if (!cm[i] && dist2(P, VE[i]) + R <= 0.23) { pushFrame(6 + i); did = true; }
+      if (did) continue;
+    }
+    return;
+  }
+}
+
+function zoomAt(dL, px, py) {
+  const sOld = unitCss();
+  S.Lv += dL; S.Lf += dL;
+  const k = sOld - unitCss();
+  const [dx, dy] = toAff(px * k, py * k);
+  S.cx += dx; S.cy += dy; S.dirty = true;
+}
+function panPx(dx, dy) {
+  const u = unitCss(), [ax, ay] = toAff(-dx * u, dy * u);
+  S.cx += ax; S.cy += ay; S.dirty = true;
+}
+function panAff(dx, dy) { S.cx += dx; S.cy += dy; S.dirty = true; }
+function goHome() {
+  stack.length = 0; masks.length = 0;
+  S.cx = S.cy = 1 / 3; S.Lf = 1.3; S.Lv = S.Lt = 0; S.dirty = true;
+}
+
+/* returns {n>=0: hole found, lvl = absolute level, (ax,ay) = displacement to the nearest gasket line;
+            n=-1: outside everything; n=-2: on the gasket}.
+   Points outside the local triangle are looked up in the ancestor frames on the path stack. */
+const insideTri = (x, y) => x >= 0 && y >= 0 && x + y <= 1;
+function sampleLocal(sx, sy) {
+  const u = unitCss(), [dx, dy] = toAff(sx * u, sy * u);
+  let x = S.cx + dx, y = S.cy + dy, pops = 0;
+  const x0 = x, y0 = y;
+  while (!insideTri(x, y)) {
+    if (pops >= stack.length) return { n: -1, x: x0, y: y0 };
+    const a = ANCA[stack[stack.length - 1 - pops]];
+    x = (x + a[0]) / 2; y = (y + a[1]) / 2; pops++;
+  }
+  const nmax = Math.min(20, nmaxCss() + pops);
+  for (let n = 0; n <= nmax; n++) {
+    if (x + y <= 0.5) { x *= 2; y *= 2; }
+    else if (x >= 0.5) { x = 2 * x - 1; y *= 2; }
+    else if (y >= 0.5) { x *= 2; y = 2 * y - 1; }
+    else {
+      const p = eu(x, y), A = eu(.5, 0), B = eu(0, .5), C = eu(.5, .5);
+      let best = null, bd = 1e9;
+      for (const [a, b] of [[A, B], [A, C], [B, C]]) {
+        const ddx = b[0] - a[0], ddy = b[1] - a[1];
+        const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * ddx + (p[1] - a[1]) * ddy) / (ddx * ddx + ddy * ddy)));
+        const q = [a[0] + t * ddx, a[1] + t * ddy], d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (d < bd) { bd = d; best = q; }
+      }
+      const [ax, ay] = toAff(best[0] - p[0], best[1] - p[1]), sc = Math.pow(2, n - pops);
+      // the hole wedge between two tips is not rescaled with them, so it keeps its original level
+      const lvl = n === 0 ? lbase() - Math.max(pops, runLen()) : n + lbase() - pops;
+      return { n, lvl, pops, ax: ax / sc, ay: ay / sc };
+    }
+  }
+  return { n: -2 };
+}
+
+/* --------------------------------------------------------------- WebGL */
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+if (!gl) {
+  const e = document.getElementById('err');
+  e.style.display = 'flex'; e.textContent = 'WebGL2 is required for this instrument.';
+  throw new Error('no webgl2');
+}
+const VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position = vec4(p*2.-1., 0., 1.); }`;
+const FS = `#version 300 es
+precision highp float; precision highp int;
+uniform vec2 uRes, uC; uniform float uUnit;
+uniform int uD, uMask, uBase, uNmax, uNs, uRun;
+uniform vec2 uA[24];
+out vec4 o;
+const float H3 = 0.8660254;
+vec3 pal(float h){ return 0.5 + 0.5*cos(6.28318*(h + vec3(0., .33, .67))); }
+bool inTri(vec2 p){ return p.x >= 0. && p.y >= 0. && p.x + p.y <= 1.; }
+void main(){
+  vec2 off = (gl_FragCoord.xy - 0.5*uRes) * uUnit;
+  float dy = off.y / H3;
+  vec2 p = uC + vec2(off.x - 0.5*dy, dy);
+  int pops = 0; float unit = uUnit;
+  for (int k = 0; k < 24; k++) {                              // outside this triangle? look in the ancestor frames
+    if (inTri(p) || k >= uNs) break;
+    p = (p + uA[k]) * .5; unit *= .5; pops++;
+  }
+  if (!inTri(p)) {                                           // outside the whole structure
+    float dd = H3 * max(max(-p.x, -p.y), p.x + p.y - 1.);
+    float rim = 1. - smoothstep(0., 1.6*unit + 1e-20, dd);
+    o = vec4(vec3(0.012, 0.016, 0.035) + rim*vec3(.9), 1.); return;
+  }
+  int n = 0; bool hole = false;
+  for (n = 0; n <= uNmax + pops; n++) {
+    if (p.x + p.y <= .5) p *= 2.;
+    else if (p.x >= .5) p = vec2(2.*p.x - 1., 2.*p.y);
+    else if (p.y >= .5) p = vec2(2.*p.x, 2.*p.y - 1.);
+    else { hole = true; break; }
+  }
+  if (!hole) { o = vec4(.95, .97, 1., 1.); return; }       // on the gasket itself
+  int d = (n == 0 ? uBase - max(pops, uRun) + 840 : n + uBase - pops + 840) % uD;
+  float lam = min(min(2.*(p.x + p.y - .5), 1. - 2.*p.x), 1. - 2.*p.y);
+  float t = lam * 0.4330127;
+  float pxn = unit * exp2(float(n));
+  vec3 col = pal(float(d) / float(uD));
+  col *= mix(.32, 1., smoothstep(0., .33, lam));
+  if (((uMask >> d) & 1) == 1) col = mix(col, vec3(1.), .5) * 1.12;
+  col = mix(col, vec3(1.), .92 * (1. - smoothstep(0., 1.6*pxn + 1e-20, t)));
+  o = vec4(col, 1.);
+}`;
+function compile(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+gl.bindVertexArray(gl.createVertexArray());
+const U = {};
+['uRes','uC','uUnit','uD','uMask','uBase','uNmax','uNs','uRun','uA'].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+const uAbuf = new Float32Array(48);
+
+let quality = 1;
+function resize() {
+  W = innerWidth; H = innerHeight;
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.max(64, Math.floor(W * dpr * quality));
+  canvas.height = Math.max(64, Math.floor(H * dpr * quality));
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  S.dirty = true;
+}
+addEventListener('resize', resize);
+
+function render() {
+  const D = S.scale.length;
+  const unitBack = 3 / canvas.height / Math.pow(2, S.Lf);
+  gl.uniform2f(U.uRes, canvas.width, canvas.height);
+  gl.uniform2f(U.uC, S.cx, S.cy);
+  gl.uniform1f(U.uUnit, unitBack);
+  gl.uniform1i(U.uD, D);
+  gl.uniform1i(U.uMask, S.mask);
+  gl.uniform1i(U.uBase, ((lbase() % D) + D) % D);
+  gl.uniform1i(U.uNmax, Math.max(3, Math.min(20, Math.floor(Math.log2(0.5 / unitBack)))));
+  const ns = Math.min(24, stack.length);
+  for (let k = 0; k < ns; k++) { const a = ANCA[stack[stack.length - 1 - k]]; uAbuf[2 * k] = a[0]; uAbuf[2 * k + 1] = a[1]; }
+  gl.uniform1i(U.uNs, ns);
+  gl.uniform1i(U.uRun, Math.min(runLen(), 24));
+  gl.uniform2fv(U.uA, uAbuf);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  S.dirty = false;
+}
+
+/* --------------------------------------------------------------- audio */
+let ctx = null, master, voiceBus, filt, wet, dry, waves = {}, curWave;
+const voices = [];     // all voices incl. drone
+let droneVoices = [];
+let shiftS = 0;        // smoothed Shepard shift in octaves
+
+function makeWaves() {
+  const mk = (amps) => {
+    const re = new Float32Array(amps.length + 1), im = new Float32Array(amps.length + 1);
+    amps.forEach((a, i) => im[i + 1] = a);
+    return ctx.createPeriodicWave(re, im);
+  };
+  waves.sine  = mk([1]);
+  waves.glass = mk([1, .0, .32, 0, .12, 0, .05]);
+  waves.saw   = mk([1, .5, .33, .25, .2, .16, .14, .12]);
+  waves.organ = mk([1, .6, 0, .35, 0, .2, 0, .1]);
+  curWave = waves.glass;
+}
+function makeImpulse(sec, decay) {
+  const n = Math.floor(ctx.sampleRate * sec);
+  const b = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, decay);
+  }
+  return b;
+}
+function initAudio() {
+  if (ctx) { ctx.resume(); return; }
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  makeWaves();
+  master = ctx.createGain(); master.gain.value = +vol.value * 0.9;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.01; comp.release.value = 0.25;
+  voiceBus = ctx.createGain();
+  filt = ctx.createBiquadFilter(); filt.type = 'lowpass'; filt.Q.value = 0.5;
+  setBright();
+  const conv = ctx.createConvolver(); conv.buffer = makeImpulse(3.2, 2.6);
+  wet = ctx.createGain(); dry = ctx.createGain();
+  setVerb();
+  voiceBus.connect(filt);
+  filt.connect(dry).connect(comp);
+  filt.connect(conv).connect(wet).connect(comp);
+  comp.connect(master).connect(ctx.destination);
+  // drone: root + fifth
+  droneVoices = [0, 7].map(off => {
+    const v = makeVoice((S.root + off) / 12, 0);
+    v.droneOff = off; v.drone = true;
+    return v;
+  });
+  setDrone();
+}
+function setBright() { if (filt) filt.frequency.setTargetAtTime(400 * Math.pow(2, 5.5 * +bright.value), ctx.currentTime, 0.05); }
+function setVerb() { if (wet) { wet.gain.setTargetAtTime(+verb.value * 0.9, ctx.currentTime, 0.05); dry.gain.setTargetAtTime(1 - +verb.value * 0.35, ctx.currentTime, 0.05); } }
+function setDrone() { if (ctx) droneVoices.forEach(v => { v.level = +drone.value * 0.1; v.g.gain.setTargetAtTime(v.level, ctx.currentTime, 0.15); }); }
+
+function makeVoice(p, level) {
+  const g = ctx.createGain(); g.gain.value = 0; g.connect(voiceBus);
+  const parts = [];
+  for (let k = 0; k < NOCT; k++) {
+    const osc = ctx.createOscillator(); osc.setPeriodicWave(curWave);
+    const gn = ctx.createGain(); gn.gain.value = 0;
+    osc.connect(gn).connect(g); osc.start();
+    parts.push({ osc, gn, x: null, u: 0, a: 0 });
+  }
+  const v = { g, parts, p, target: p, level, degree: -1, released: false };
+  voices.push(v);
+  return v;
+}
+function noteOn(pc, degree) {
+  const p = (S.root + pc) / 12;
+  const v = makeVoice(p, 0.13);
+  v.degree = degree;
+  v.g.gain.setTargetAtTime(v.level, ctx.currentTime, 0.03);
+  return v;
+}
+function noteOff(v) {
+  if (!v || v.released) return;
+  v.released = true; v.degree = -1;
+  v.g.gain.setTargetAtTime(0, ctx.currentTime, 0.22);
+  setTimeout(() => {
+    v.parts.forEach(pt => { try { pt.osc.stop(); } catch (e) {} pt.osc.disconnect(); pt.gn.disconnect(); });
+    v.g.disconnect();
+    const i = voices.indexOf(v); if (i >= 0) voices.splice(i, 1);
+  }, 1800);
+}
+
+const mod = (a, n) => ((a % n) + n) % n;
+function updateVoice(v, dt, now) {
+  const tgt = v.target + Math.round(v.p - v.target);     // shortest way around the pitch circle
+  v.p += (tgt - v.p) * (1 - Math.exp(-dt * 16));
+  for (let k = 0; k < NOCT; k++) {
+    const pt = v.parts[k];
+    const x = mod(v.p + shiftS + k, NOCT);
+    const u = x / NOCT;
+    const amp = Math.pow(Math.sin(Math.PI * u), 3);
+    const f = FMIN * Math.pow(2, x);
+    if (pt.x !== null && Math.abs(x - pt.x) > NOCT / 2) {  // wrapped across the silent edge
+      pt.osc.frequency.cancelScheduledValues(now); pt.osc.frequency.setValueAtTime(f, now);
+      pt.gn.gain.cancelScheduledValues(now); pt.gn.gain.setValueAtTime(amp, now);
+    } else {
+      pt.osc.frequency.setTargetAtTime(f, now, 0.025);
+      pt.gn.gain.setTargetAtTime(amp, now, 0.025);
+    }
+    pt.x = x; pt.u = u; pt.a = amp;
+  }
+}
+
+/* ------------------------------------------------------------- UI setup */
+const $ = id => document.getElementById(id);
+const rootSel = $('root'), scaleSel = $('scale'), timbre = $('timbre');
+const vol = $('vol'), bright = $('bright'), verb = $('verb'), drone = $('drone');
+NAMES.forEach((n, i) => rootSel.add(new Option(n, i)));
+rootSel.value = 0;
+Object.keys(SCALES).forEach(n => scaleSel.add(new Option(n, n)));
+
+function hueColor(h) {
+  const c = [0, .33, .67].map(o => Math.round(255 * (0.5 + 0.5 * Math.cos(6.28318 * (h + o)))));
+  return `rgb(${c})`;
+}
+const PLAY_KEYS = ['a','s','d','f','g','h','j','k','l',';',"'",'\\'];
+const keyVoices = new Map();        // key or chip id -> voice
+function startKey(id, d) {
+  if (keyVoices.has(id) || d < 0 || d >= S.scale.length) return;
+  initAudio(); $('start').style.display = 'none';
+  if (ctx) keyVoices.set(id, noteOn(S.scale[d], d));
+}
+function stopKey(id) { const v = keyVoices.get(id); if (v) { noteOff(v); keyVoices.delete(id); } }
+function stopAllKeys() { [...keyVoices.keys()].forEach(stopKey); }
+function buildLegend() {
+  const lg = $('legend'); lg.innerHTML = '';
+  S.scale.forEach((pc, d) => {
+    const s = document.createElement('span');
+    s.innerHTML = NAMES[(S.root + pc) % 12] + '<i>' + PLAY_KEYS[d].toUpperCase() + '</i>';
+    s.style.background = hueColor(d / S.scale.length);
+    s.style.color = '#0b0c12';
+    s.addEventListener('pointerdown', e => { s.setPointerCapture(e.pointerId); startKey('chip' + e.pointerId, d); });
+    const up = e => stopKey('chip' + e.pointerId);
+    s.addEventListener('pointerup', up); s.addEventListener('pointercancel', up);
+    lg.appendChild(s);
+  });
+}
+function applyRoot() {
+  S.root = +rootSel.value;
+  droneVoices.forEach(v => v.target = (S.root + v.droneOff) / 12);
+  voices.forEach(v => { if (!v.drone && !v.released) v.target = (S.root + S.scale[Math.max(0, v.degree)]) / 12; });
+  buildLegend();
+}
+rootSel.onchange = applyRoot;
+scaleSel.onchange = () => { stopAllKeys(); S.scaleName = scaleSel.value; S.scale = SCALES[S.scaleName]; S.mask = 0; buildLegend(); S.dirty = true; };
+timbre.onchange = () => { curWave = waves[timbre.value]; if (ctx) voices.forEach(v => v.parts.forEach(pt => pt.osc.setPeriodicWave(curWave))); };
+vol.oninput = () => ctx && master.gain.setTargetAtTime(+vol.value * 0.9, ctx.currentTime, 0.05);
+bright.oninput = setBright; verb.oninput = setVerb; drone.oninput = setDrone;
+$('rate').oninput = e => S.rate = +e.target.value;
+$('qual').oninput = e => { quality = +e.target.value; resize(); };
+const autoBtn = $('auto');
+function toggleAuto() { S.auto = !S.auto; S.autoDir = 1; autoBtn.classList.toggle('on', S.auto); if (S.auto) { S.ax = S.ay = 0; } }
+autoBtn.onclick = toggleAuto;
+$('mag').onclick = e => { S.magnet = !S.magnet; e.target.classList.toggle('on', S.magnet); };
+$('home').onclick = () => goHome();
+document.querySelectorAll('#controls select, #controls input, #controls button').forEach(el =>
+  el.addEventListener('keydown', e => { if (e.key !== 'Tab') e.preventDefault(); }));
+
+$('start').addEventListener('pointerdown', () => { initAudio(); $('start').style.display = 'none'; });
+
+/* --------------------------------------------------------- pointer input */
+const pointers = new Map();   // id -> {x,y,mode,voice}
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+const rel = e => ({ x: e.clientX - W / 2, y: H / 2 - e.clientY });
+let pinch = null;
+
+canvas.addEventListener('pointerdown', e => {
+  initAudio(); canvas.setPointerCapture(e.pointerId);
+  const nav = e.button === 1 || e.button === 2 || e.shiftKey;
+  if (e.pointerType === 'touch' && pointers.size >= 1) {
+    pointers.forEach(p => { if (p.voice) { noteOff(p.voice); p.voice = null; } p.mode = 'nav'; });
+    S.mask = 0; S.dirty = true;
+  }
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, mode: nav || pointers.size ? 'nav' : 'play', voice: null });
+  pinch = null;
+});
+canvas.addEventListener('pointermove', e => {
+  const p = pointers.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  const navs = [...pointers.values()].filter(q => q.mode === 'nav');
+  if (p.mode === 'nav') {
+    if (navs.length >= 2) {
+      const [a, b] = navs;
+      const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      const mx = (a.x + b.x) / 2 - W / 2, my = H / 2 - (a.y + b.y) / 2;
+      if (pinch) {
+        zoomAt(Math.log2(d / pinch.d), mx, my);
+        panPx((mx - pinch.mx), -(my - pinch.my));
+        S.Lt = S.Lv;
+      }
+      pinch = { d, mx, my };
+    } else panPx(dx, dy);
+  }
+});
+function endPointer(e) {
+  const p = pointers.get(e.pointerId); if (!p) return;
+  if (p.voice) noteOff(p.voice);
+  pointers.delete(e.pointerId); pinch = null; S.mask = 0; S.dirty = true;
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = rel(e); S.ax = r.x; S.ay = r.y;
+  const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+  S.Lt -= dy * 0.005;
+}, { passive: false });
+
+const keys = new Set();
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === ' ') { e.preventDefault(); if (!e.repeat) toggleAuto(); return; }
+  const d = PLAY_KEYS.indexOf(k);
+  if (d >= 0) { e.preventDefault(); if (d < S.scale.length && !e.repeat) startKey(k, d); return; }
+  keys.add(k);
+});
+addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys.delete(k); stopKey(k); });
+addEventListener('blur', () => { keys.clear(); stopAllKeys(); });
+
+/* ------------------------------------------------------------ steering */
+// Magnet: while zooming in, slide the view toward the nearest gasket line so the detail never runs out.
+function magnetStep(dt, strength) {
+  const s = sampleLocal(S.ax, S.ay);
+  let dx = 0, dy = 0;
+  if (s.n >= 0) { dx = s.ax; dy = s.ay; }
+  else if (s.n === -1) { dx = 0.3 - s.x; dy = 0.3 - s.y; }
+  const f = 1 - Math.exp(-dt * strength);
+  if (dx || dy) panAff(dx * f, dy * f);
+}
+let wanderT = 0, wanderA = 0;
+
+/* ---------------------------------------------------------- spectrum viz */
+const spc = $('spc'), sg = spc.getContext('2d');
+function drawSpectrum() {
+  const w = spc.width, h = spc.height;
+  sg.clearRect(0, 0, w, h);
+  sg.strokeStyle = 'rgba(255,255,255,.12)'; sg.lineWidth = 1;
+  sg.beginPath();
+  for (let i = 0; i <= 80; i++) { const u = i / 80, y = h - 6 - Math.pow(Math.sin(Math.PI * u), 3) * (h - 14); i ? sg.lineTo(u * w, y) : sg.moveTo(0, y); }
+  sg.stroke();
+  voices.forEach(v => {
+    const lvl = (v.drone ? v.level / 0.1 : v.level / 0.13) * (v.released ? 0.35 : 1);
+    sg.fillStyle = v.drone ? 'rgba(140,160,255,.75)' : 'rgba(255,200,120,.95)';
+    v.parts.forEach(pt => {
+      const bh = Math.max(2, pt.a * (h - 14) * Math.min(1, lvl));
+      sg.fillRect(pt.u * w - 2, h - 6 - bh, 4, bh);
+    });
+  });
+}
+
+/* ----------------------------------------------------------- main loop */
+let last = performance.now();
+let hudTimer = 0;
+function frame(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+
+  if (keys.has('=') || keys.has('+')) { S.ax = S.ay = 0; S.Lt += 1.4 * dt; }
+  if (keys.has('-') || keys.has('_')) { S.ax = S.ay = 0; S.Lt -= 1.4 * dt; }
+  const pk = 380 * dt;
+  if (keys.has('arrowleft'))  panPx(pk, 0);
+  if (keys.has('arrowright')) panPx(-pk, 0);
+  if (keys.has('arrowup'))    panPx(0, pk);
+  if (keys.has('arrowdown'))  panPx(0, -pk);
+
+  if (S.auto) {
+    S.ax = S.ay = 0; S.Lt += 0.5 * dt;
+    wanderT -= dt;
+    if (wanderT <= 0) { wanderT = 0.8 + Math.random() * 1.2; wanderA = Math.random() * Math.PI * 2; }
+    const sp = 0.35 * winR() * dt;                       // slow random drift along the structure
+    const [ax, ay] = toAff(Math.cos(wanderA) * sp, Math.sin(wanderA) * sp);
+    panAff(ax, ay);
+  }
+  const diving = S.Lt > S.Lv + 0.002;
+  if ((S.auto || S.magnet) && diving) magnetStep(dt, S.auto ? 1.8 : 1.1);
+
+  if (Math.abs(S.Lt - S.Lv) > 1e-5) zoomAt((S.Lt - S.Lv) * (1 - Math.exp(-dt * 10)), S.ax, S.ay);
+  normalize();
+
+  // play pointers
+  let mask = 0;
+  const active = [];
+  const D = S.scale.length, base = lbase();
+  if (ctx) pointers.forEach(p => {
+    if (p.mode !== 'play') return;
+    const s = sampleLocal(p.x - W / 2, H / 2 - p.y);
+    const lvl = s.n >= 0 ? s.lvl : nmaxCss() + 1 + base;
+    const d = mod(lvl, D);
+    const pc = S.scale[d];
+    const live = s.n >= 0;
+    if (!p.voice) p.voice = noteOn(pc, d);
+    p.voice.degree = d;
+    p.voice.target = (S.root + pc) / 12;
+    p.voice.level = live ? 0.13 : 0.05;
+    p.voice.g.gain.setTargetAtTime(p.voice.level, ctx.currentTime, 0.05);
+    if (live) mask |= 1 << d;
+    active.push(NAMES[(S.root + pc) % 12]);
+  });
+  keyVoices.forEach(v => { mask |= 1 << v.degree; active.push(NAMES[(S.root + S.scale[v.degree]) % 12]); });
+  if (mask !== S.mask) { S.mask = mask; S.dirty = true; }
+
+  S.dirty = true;               // base colours depend on the level offset, which changes with the frame; the shader is cheap
+  render();
+
+  const rawShift = S.Lv * S.rate;
+  shiftS += (rawShift - shiftS) * (1 - Math.exp(-dt * 14));
+  if (ctx) { const now = ctx.currentTime; voices.forEach(v => updateVoice(v, dt, now)); drawSpectrum(); }
+
+  hudTimer -= dt;
+  if (hudTimer <= 0) {
+    hudTimer = 0.08;
+    $('hz').textContent = '2^' + S.Lv.toFixed(1);
+    $('hp').textContent = (shiftS >= 0 ? '+' : '') + shiftS.toFixed(2) + ' oct';
+    $('hi').textContent = base;
+    $('note').innerHTML = active.length ? active.join(' ') : '&nbsp;';
+    [...$('legend').children].forEach((el, d) => el.classList.toggle('act', !!(S.mask >> d & 1)));
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------------------------------------------------------------- boot */
+resize();
+buildLegend();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
