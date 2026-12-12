@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Shepard Fractal Synth</title>
 <style>
   :root { color-scheme: dark; --fg:#e8ecf4; --dim:#8b93a7; --panel:rgba(12,14,22,.72); --line:rgba(255,255,255,.12); }
   * { box-sizing: border-box; }
-  html, body { margin:0; height:100%; background:#05060a; overflow:hidden; font:13px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif; color:var(--fg); }
-  canvas#gl { position:fixed; inset:0; width:100vw; height:100vh; display:block; touch-action:none; cursor:crosshair; image-rendering:auto; }
+  html, body { margin:0; height:100%; background:#05060a; overflow:hidden; overscroll-behavior:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; font:13px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif; color:var(--fg); }
+  canvas#gl { position:fixed; inset:0; width:100%; height:100%; display:block; touch-action:none; cursor:crosshair; image-rendering:auto; }
   .panel { position:fixed; background:var(--panel); border:1px solid var(--line); border-radius:12px; backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); }
   #hud { top:12px; left:12px; padding:10px 14px; min-width:210px; pointer-events:none; }
   #hud h1 { margin:0 0 4px; font-size:13px; letter-spacing:.08em; text-transform:uppercase; font-weight:600; }
@@ -37,7 +37,31 @@
   #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:#05060a; z-index:20; padding:30px; text-align:center; }
   #back { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:11; padding:4px 12px; border-radius:99px; background:var(--panel); border:1px solid var(--line); color:var(--dim); font-size:11px; text-decoration:none; }
   #back:hover { color:var(--fg); }
-  @media (max-width:760px){ #help { display:none; } #legend { bottom:170px; } }
+  #ctl-toggle { display:none; }
+  #start p.touch-hint { display:none; }
+  @media (hover:none) { #start p.touch-hint { display:block; } }
+  @media (max-width:760px), (max-height:500px) {
+    #help { display:none; }
+    #hud { top:max(8px, env(safe-area-inset-top)); left:max(8px, env(safe-area-inset-left)); padding:6px 10px; min-width:0; }
+    #hud h1 { font-size:10px; }
+    #hud .row + .row { display:none; }
+    #note { font-size:20px; height:24px; }
+    #spec { top:max(8px, env(safe-area-inset-top)); right:max(8px, env(safe-area-inset-right)); padding:4px; }
+    #spec canvas { width:140px; height:36px; }
+    #spec .cap { display:none; }
+    #back { top:auto; bottom:max(10px, env(safe-area-inset-bottom)); left:max(8px, env(safe-area-inset-left)); transform:none; padding:8px 14px; font-size:12px; }
+    #ctl-toggle { display:block; position:fixed; z-index:11; bottom:max(10px, env(safe-area-inset-bottom)); right:max(8px, env(safe-area-inset-right)); padding:8px 16px; border-radius:99px; background:var(--panel); border:1px solid var(--line); color:var(--fg); font:inherit; font-size:12px; font-weight:600; touch-action:manipulation; }
+    #ctl-toggle.on { background:#6c5cff; border-color:#8e82ff; }
+    #controls { display:none; left:max(8px, env(safe-area-inset-left)); right:max(8px, env(safe-area-inset-right)); bottom:calc(54px + env(safe-area-inset-bottom)); transform:none; max-width:none; max-height:55vh; overflow-y:auto; touch-action:pan-y; }
+    body.ctl-open #controls { display:grid; grid-template-columns:1fr 1fr; gap:10px 14px; }
+    #controls input[type=range] { width:100%; }
+    #controls select, #controls button { padding:8px; font-size:13px; }
+    .btns { grid-column:1 / -1; flex-wrap:wrap; }
+    .btns button { flex:1; }
+    #legend { bottom:calc(54px + env(safe-area-inset-bottom)); left:max(8px, env(safe-area-inset-left)); flex-wrap:wrap; max-width:calc(100vw - 16px); }
+    body.ctl-open #legend { display:none; }
+    #start h2 { font-size:26px; }
+  }
 </style>
 </head>
 <body>
@@ -108,10 +132,12 @@
 <div id="start">
   <h2>Shepard Fractal Synth</h2>
   <p>Zoom into the Mandelbrot set and the pitch climbs forever. Zoom out and it falls forever. Every colour band is a note. Press on the fractal to play it.</p>
-  <div class="go">Click to begin</div>
+  <p class="touch-hint">On touch: one finger plays the note under it. Two fingers pinch to zoom and drag to pan.</p>
+  <div class="go">Tap or click to begin</div>
 </div>
 <div id="err"></div>
 <a id="back" href="./">&larr; All synths</a>
+<button id="ctl-toggle" type="button">Controls</button>
 
 <script>
 'use strict';
@@ -482,11 +508,13 @@ autoBtn.onclick = toggleAuto;
 $('mag').onclick = e => { S.magnet = !S.magnet; e.target.classList.toggle('on', S.magnet); };
 $('p1').onclick = () => setView(-0.743643887037151, 0.131825904205330, 6);
 $('p2').onclick = () => setView(-0.10109636384562, 0.95628651080914, 6);
+$('ctl-toggle').onclick = e => { const o = document.body.classList.toggle('ctl-open'); e.currentTarget.classList.toggle('on', o); };
 $('home').onclick = () => setView(-0.5, 0, 0);
 document.querySelectorAll('#controls select, #controls input, #controls button').forEach(el =>
   el.addEventListener('keydown', e => { if (e.key !== 'Tab') e.preventDefault(); }));
 
 $('start').addEventListener('pointerdown', () => { initAudio(); $('start').style.display = 'none'; });
+addEventListener('pointerup', initAudio);   // iOS only unlocks audio on the release of a gesture
 
 /* --------------------------------------------------------- pointer input */
 const pointers = new Map();   // id -> {x,y,mode,voice}
