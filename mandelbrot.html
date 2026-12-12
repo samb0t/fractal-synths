@@ -174,6 +174,10 @@ const S = {
   mask: 0,
   dirty: true, refDirty: true,
   maxIter: 300, refLen: 0,
+  rx: 0n, ry: 0n,         // reference point, fixed point (not necessarily the view centre)
+  refMax: 0,              // iteration budget the reference orbit was computed for
+  shx: 0, shy: 0,         // view centre minus reference point, in css px
+  refUp: true,            // reference texture needs re-uploading
 };
 const refX = new Float64Array(REF_W * REF_H);
 const refY = new Float64Array(REF_W * REF_H);
@@ -208,17 +212,17 @@ function zoomAt(dL, px, py) {
   const k = sOld - sNew;
   S.cx += dblToFixed(px * k);
   S.cy += dblToFixed(py * k);
-  S.refDirty = true; S.dirty = true;
+  S.dirty = true;
 }
 function panPx(dx, dy) {
   const s = sCss();
   S.cx -= dblToFixed(dx * s);
   S.cy += dblToFixed(dy * s);
-  S.refDirty = true; S.dirty = true;
+  S.dirty = true;
 }
 function panWorld(dx, dy) {
   S.cx += dblToFixed(dx); S.cy += dblToFixed(dy);
-  S.refDirty = true; S.dirty = true;
+  S.dirty = true;
 }
 function setView(x, y, L) {
   S.cx = dblToFixed(x); S.cy = dblToFixed(y);
@@ -227,10 +231,10 @@ function setView(x, y, L) {
 }
 
 /* -------------------------------------------------- reference orbit (CPU) */
-function computeRef() {
-  const maxIter = S.maxIter = maxIterFor(S.L);
+// Iterates z -> z^2 + c at the fixed-point c into refX/refY/refTex; returns the orbit length.
+function orbitAt(cx, cy, maxIter) {
   let zx = 0n, zy = 0n, i = 0;
-  const cx = S.cx, PBm1 = PBn - 1n;   // PB-1 shift gives 2*x*y in fixed point
+  const PBm1 = PBn - 1n;   // PB-1 shift gives 2*x*y in fixed point
   for (; i < maxIter; i++) {
     const dx = fixedToDbl(zx), dy = fixedToDbl(zy);
     refX[i] = dx; refY[i] = dy;
@@ -239,16 +243,52 @@ function computeRef() {
     const x2 = (zx * zx) >> PBn, y2 = (zy * zy) >> PBn;
     const xy = (zx * zy) >> PBm1;
     zx = x2 - y2 + cx;
-    zy = xy + S.cy;
+    zy = xy + cy;
   }
-  S.refLen = i;
-  S.refDirty = false; S.dirty = true;
+  return i;
+}
+
+/* Perturbation only works for pixels that outlive the reference orbit, so the reference should be
+   the longest-lived point we can find in view, which is not necessarily the centre. */
+function computeRef() {
+  const target = Math.min(REF_W * REF_H, maxIterFor(S.L + 2));   // headroom so we don't recompute every frame
+  let bx = S.cx, by = S.cy, best = orbitAt(bx, by, target), ox = bx, oy = by;   // (ox, oy): whose orbit is in the arrays
+  if (best < target) {
+    const s = sCss(), N = 4;
+    search: for (let gy = -N; gy <= N; gy++) for (let gx = -N; gx <= N; gx++) {
+      if (!gx && !gy) continue;
+      const x = S.cx + dblToFixed(gx / N * 0.5 * W * s), y = S.cy + dblToFixed(gy / N * 0.5 * H * s);
+      const len = orbitAt(x, y, target); ox = x; oy = y;
+      if (len > best) { best = len; bx = x; by = y; if (best >= target) break search; }
+    }
+    if (ox !== bx || oy !== by) orbitAt(bx, by, target);
+  }
+  S.rx = bx; S.ry = by; S.refLen = best; S.refMax = target;
+  S.refDirty = false; S.refUp = true; S.dirty = true;
+}
+
+// v / 2^PB * 2^L without leaving double range (v can be ~1100 bits)
+function fixedScaled(v, L) {
+  const fl = Math.floor(L);
+  return Number(v >> BigInt(PB - 60 - fl)) / 1152921504606846976 * Math.pow(2, L - fl);
+}
+function updateRef() {
+  S.maxIter = maxIterFor(S.L);
+  const shift = () => {
+    S.shx = fixedScaled(S.cx - S.rx, S.L) * H / 3;
+    S.shy = fixedScaled(S.cy - S.ry, S.L) * H / 3;
+  };
+  if (!S.refDirty && S.maxIter <= S.refMax) {
+    shift();
+    if (Math.max(Math.abs(S.shx), Math.abs(S.shy)) <= 0.75 * Math.max(W, H)) return;   // reference still near the view
+  }
+  computeRef(); shift();
 }
 
 /* returns smooth escape value, -1 for interior */
 function sampleAt(px, py) {
   const s = sCss();
-  const dcx = px * s, dcy = py * s;
+  const dcx = (px + S.shx) * s, dcy = (py + S.shy) * s;   // offset from the reference point
   let dx = 0, dy = 0, i = 0;
   const lim = Math.min(S.maxIter, S.refLen);
   for (; i < lim; i++) {
@@ -275,13 +315,13 @@ const VS = `#version 300 es
 void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position = vec4(p*2.-1., 0., 1.); }`;
 const FS = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
-uniform sampler2D uRef; uniform vec2 uRes; uniform float uK, uEc;
+uniform sampler2D uRef; uniform vec2 uRes, uShift; uniform float uK, uEc;
 uniform int uRefLen, uMaxIter, uD, uMask;
 out vec4 o;
 vec2 cmul(vec2 a, vec2 b){ return vec2(a.x*b.x - a.y*b.y, a.x*b.y + a.y*b.x); }
 void main(){
   // delta = w * 2^e (float-exp), so depth is not limited by float32 range
-  vec2 dcm = (gl_FragCoord.xy - 0.5*uRes) * uK;
+  vec2 dcm = (gl_FragCoord.xy - 0.5*uRes + uShift) * uK;   // offset from the reference point, not the view centre
   vec2 w = vec2(0.); float e = uEc;
   int lim = min(uMaxIter, uRefLen);
   float m = 0.; int i = 0; bool esc = false;
@@ -324,7 +364,7 @@ if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgram
 gl.useProgram(prog);
 gl.bindVertexArray(gl.createVertexArray());
 const U = {};
-['uRef','uRes','uK','uEc','uRefLen','uMaxIter','uD','uMask'].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+['uRef','uRes','uShift','uK','uEc','uRefLen','uMaxIter','uD','uMask'].forEach(n => U[n] = gl.getUniformLocation(prog, n));
 const tex = gl.createTexture();
 gl.activeTexture(gl.TEXTURE0);
 gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -347,7 +387,9 @@ function resize() {
 addEventListener('resize', resize);
 
 function render() {
-  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, REF_W, REF_H, gl.RG, gl.FLOAT, refTex);
+  if (S.refUp) { gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, REF_W, REF_H, gl.RG, gl.FLOAT, refTex); S.refUp = false; }
+  const cs = canvas.height / H;                       // canvas px per css px
+  gl.uniform2f(U.uShift, S.shx * cs, S.shy * cs);
   gl.uniform2f(U.uRes, canvas.width, canvas.height);
   gl.uniform1f(U.uK, 3 / canvas.height);
   gl.uniform1f(U.uEc, -S.L);
@@ -624,14 +666,14 @@ function frame(t) {
   const diving = S.Lt > S.Lv + 0.002 && S.L < LMAX;
   if ((S.auto || S.magnet) && diving) {            // pull the view toward the fractal's boundary while zooming in
     steerTimer -= dt;
-    if (steerTimer <= 0) { steerTimer = 0.2; scanSteer(); }
-    const f = 1 - Math.exp(-dt * (S.auto ? 1.6 : 1.1));
+    if (steerTimer <= 0) { steerTimer = 0.08; scanSteer(); }
+    const f = 1 - Math.exp(-dt * (S.auto ? 4 : 3));   // must outpace the view shrinking, or the boundary slips out of frame
     const mx = S.pendX * f, my = S.pendY * f;
     if (mx || my) { panWorld(mx, my); S.pendX -= mx; S.pendY -= my; }
   } else { S.pendX = S.pendY = 0; }
   if (Math.abs(S.Lt - S.Lv) > 1e-5) zoomAt((S.Lt - S.Lv) * (1 - Math.exp(-dt * 10)), S.ax, S.ay);
 
-  if (S.refDirty) computeRef();
+  updateRef();
 
   // play pointers
   let mask = 0;
