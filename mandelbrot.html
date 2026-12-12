@@ -35,6 +35,8 @@
   #help { bottom:12px; right:12px; padding:8px 12px; color:var(--dim); font-size:11px; max-width:260px; pointer-events:none; }
   #help b { color:var(--fg); font-weight:600; }
   #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:#05060a; z-index:20; padding:30px; text-align:center; }
+  #back { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:11; padding:4px 12px; border-radius:99px; background:var(--panel); border:1px solid var(--line); color:var(--dim); font-size:11px; text-decoration:none; }
+  #back:hover { color:var(--fg); }
   @media (max-width:760px){ #help { display:none; } #legend { bottom:170px; } }
 </style>
 </head>
@@ -109,6 +111,7 @@
   <div class="go">Click to begin</div>
 </div>
 <div id="err"></div>
+<a id="back" href="./">&larr; All synths</a>
 
 <script>
 'use strict';
